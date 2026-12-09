@@ -119,6 +119,16 @@ declare module 'react-native-callkeep' {
       imageName?: string,
       additionalPermissions: string[],
       selfManaged?: boolean,
+      /**
+       * With selfManaged, Android 8 and later: calls go through Jetpack Core-Telecom instead of
+       * CallKeep's ConnectionService. Needs callkeepCoreTelecom=true in android/gradle.properties.
+       */
+      coreTelecom?: boolean,
+      /**
+       * With coreTelecom: the highest Android SDK level on which Core-Telecom uses its
+       * ConnectionService rather than the platform's call API (default 33).
+       */
+      coreTelecomBackwardsCompatSdkLevel?: number,
       /** End the calls when React Native's instance stops, as on a reload (default true). */
       endCallsWhenReactNativeStops?: boolean,
       foregroundService?: {

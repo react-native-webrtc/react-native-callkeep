@@ -92,6 +92,10 @@ RNCallKeep.setup(options).then(accepted => {});
       - `displayCallReachabilityTimeout`: number in ms (optional)
         If provided, starts a timeout that checks if the application is reachable and ends the call if not (Default: null)
         You'll have to call `setReachable()` as soon as your Javascript application is started.
+      - `coreTelecom`: boolean (optional, experimental)
+        Runs the calls through Jetpack Core-Telecom instead of CallKeep's ConnectionService. Needs `callkeepCoreTelecom=true` in `android/gradle.properties`. See the [Core-Telecom guide](guides/android-core-telecom.md).
+      - `coreTelecomBackwardsCompatSdkLevel`: number (optional)
+        With `coreTelecom`, the highest Android SDK level on which Core-Telecom uses its own ConnectionService rather than the platform's call API (default 33).
       
 `setup` calls internally `registerPhoneAccount`, `registerEvents` and `setSettings`.
 
