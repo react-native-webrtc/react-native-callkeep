@@ -186,6 +186,59 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
         }
     }
 
+    // Self-managed calls through Jetpack Core-Telecom, set up by the first registerPhoneAccount.
+    private static CoreTelecomBridge coreTelecom;
+    private static Boolean coreTelecomCompiled;
+
+    private static boolean usesCoreTelecom() {
+        boolean wanted;
+        try {
+            wanted = isSelfManaged() && _settings.hasKey("coreTelecom") && _settings.getBoolean("coreTelecom");
+        } catch (Exception e) {
+            wanted = false;
+        }
+        return wanted && isCoreTelecomCompiled();
+    }
+
+    // The option can come without the library, from a JavaScript update for instance: the calls then
+    // go through VoiceConnectionService.
+    private static synchronized boolean isCoreTelecomCompiled() {
+        if (coreTelecomCompiled == null) {
+            try {
+                Class.forName(CoreTelecomBridge.IMPLEMENTATION);
+                coreTelecomCompiled = true;
+            } catch (ClassNotFoundException e) {
+                coreTelecomCompiled = false;
+                Log.e(TAG, "[RNCallKeepModule] coreTelecom is set, but CallKeep was built without Core-Telecom: add callkeepCoreTelecom=true to android/gradle.properties. Calls go through CallKeep's ConnectionService.");
+            }
+        }
+        return coreTelecomCompiled;
+    }
+
+    private static boolean hasCalls() {
+        CoreTelecomBridge backend = coreTelecom();
+        return VoiceConnectionService.currentConnections.size() > 0 || (backend != null && backend.callCount() > 0);
+    }
+
+    /** The Core-Telecom backend when the settings ask for it and it is set up, otherwise null. */
+    @Nullable
+    private static CoreTelecomBridge coreTelecom() {
+        return usesCoreTelecom() ? coreTelecom : null;
+    }
+
+    private static synchronized CoreTelecomBridge loadCoreTelecom(Context context) {
+        if (coreTelecom == null) {
+            try {
+                coreTelecom = (CoreTelecomBridge) Class.forName(CoreTelecomBridge.IMPLEMENTATION)
+                    .getConstructor(Context.class)
+                    .newInstance(context.getApplicationContext());
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("Can't create CallKeep's Core-Telecom backend", e);
+            }
+        }
+        return coreTelecom;
+    }
+
     @Override
     public String getName() {
         return REACT_NATIVE_MODULE_NAME;
@@ -266,7 +319,7 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
                       if(RNCallKeepModule.this.hasActiveCall && isInManagedCall){
                          WritableMap args = Arguments.createMap();
                          RNCallKeepModule.this.sendEventToJS("RNCallKeepHasActiveCall",args);
-                      }else if(VoiceConnectionService.currentConnections.size() > 0){
+                      }else if(hasCalls()){
                         // Will enter here for the first time to mark the app has active call
                          RNCallKeepModule.this.hasActiveCall = true;
                       }
@@ -301,7 +354,7 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
                       if(RNCallKeepModule.this.hasActiveCall && isInManagedCall){
                           WritableMap args = Arguments.createMap();
                           RNCallKeepModule.this.sendEventToJS("RNCallKeepHasActiveCall",args);
-                      }else if(VoiceConnectionService.currentConnections.size() > 0){
+                      }else if(hasCalls()){
                         // Will enter here for the first time to mark the app has active call
                           RNCallKeepModule.this.hasActiveCall = true;
                       }
@@ -508,7 +561,7 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
         Log.d(TAG, "[RNCallKeepModule] displayIncomingCall, uuid: " + uuid + ", number: " + number + ", callerName: " + callerName + ", hasVideo: " + hasVideo + ", payload: " + payload);
 
         this.listenToNativeCallsState();
-        addIncomingCall(uuid, number, callerName, hasVideo, payload);
+        addIncomingCall(this.getAppContext(), uuid, number, callerName, hasVideo, payload);
     }
 
     /**
@@ -522,11 +575,19 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
             throw new IllegalStateException("Call setup is required before native display");
         }
         initializeTelecomManager(context.getApplicationContext());
-        addIncomingCall(uuid, number, callerName, hasVideo, null);
+        addIncomingCall(context.getApplicationContext(), uuid, number, callerName, hasVideo, null);
     }
 
-    private static void addIncomingCall(String uuid, String number, String callerName,
+    private static void addIncomingCall(Context context, String uuid, String number, String callerName,
             boolean hasVideo, @Nullable Bundle payload) {
+        if (usesCoreTelecom()) {
+            if (payload != null) {
+                incomingCallPayloads.put(uuid, payload);
+            }
+            loadCoreTelecom(context).displayIncomingCall(uuid, number, callerName, hasVideo);
+            return;
+        }
+
         Bundle extras = new Bundle();
         Uri uri = Uri.fromParts(PhoneAccount.SCHEME_TEL, number, null);
 
@@ -549,6 +610,10 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
             Log.w(TAG, "[RNCallKeepModule] answerIncomingCall ignored due to no ConnectionService or no phone account");
             return;
         }
+        if (coreTelecom() != null) {
+            coreTelecom().answerCall(uuid);
+            return;
+        }
 
         Connection conn = VoiceConnectionService.getConnection(uuid);
         if (conn == null) {
@@ -569,6 +634,12 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
 
         if (!isConnectionServiceAvailable() || !hasPhoneAccount() || !hasPermissions() || number == null) {
             Log.w(TAG, "[RNCallKeepModule] startCall ignored: " + isConnectionServiceAvailable() + ", " + hasPhoneAccount() + ", " + hasPermissions() + ", " + number);
+            return;
+        }
+
+        if (coreTelecom() != null) {
+            this.listenToNativeCallsState();
+            coreTelecom().startCall(uuid, number, callerName, hasVideo);
             return;
         }
 
@@ -607,6 +678,12 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
            Log.w(TAG, "[RNCallKeepModule] endCall ignored due to no ConnectionService or no phone account");
             return;
         }
+        if (coreTelecom() != null) {
+            coreTelecom().endCall(uuid);
+            this.stopListenToNativeCallsState();
+            this.hasActiveCall = false;
+            return;
+        }
 
         Connection conn = VoiceConnectionService.getConnection(uuid);
         if (conn == null) {
@@ -628,6 +705,9 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
         if (!isConnectionServiceAvailable() || !hasPhoneAccount()) {
             Log.w(TAG, "[RNCallKeepModule] endAllCalls ignored due to no ConnectionService or no phone account");
             return;
+        }
+        if (coreTelecom() != null) {
+            coreTelecom().endAllCalls();
         }
 
         ArrayList<Map.Entry<String, VoiceConnection>> connections =
@@ -787,6 +867,10 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
     @ReactMethod
     public void setOnHold(String uuid, boolean shouldHold) {
         Log.d(TAG, "[RNCallKeepModule] setOnHold, uuid: " + uuid + ", shouldHold: " + (shouldHold ? "true" : "false"));
+        if (coreTelecom() != null) {
+            coreTelecom().setOnHold(uuid, shouldHold);
+            return;
+        }
 
         Connection conn = VoiceConnectionService.getConnection(uuid);
         if (conn == null) {
@@ -805,6 +889,11 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
     public void reportEndCallWithUUID(String uuid, int reason) {
         Log.d(TAG, "[RNCallKeepModule] reportEndCallWithUUID, uuid: " + uuid + ", reason: " + reason);
         if (!isConnectionServiceAvailable() || !hasPhoneAccount()) {
+            return;
+        }
+        if (coreTelecom() != null) {
+            coreTelecom().reportEndCall(uuid, reason);
+            this.stopListenToNativeCallsState();
             return;
         }
 
@@ -844,7 +933,10 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
         WritableMap settings = getSettings(this.getAppContext());
         boolean endCalls = settings == null || !settings.hasKey("endCallsWhenReactNativeStops")
             || settings.getBoolean("endCallsWhenReactNativeStops");
-        if (endCalls) {
+        if (endCalls && coreTelecom() != null) {
+            Log.d(TAG, "[RNCallKeepModule] invalidate: ending the Core-Telecom calls");
+            coreTelecom().endAllCalls();
+        } else if (endCalls) {
             // React Native may invalidate on a background thread; connections live on the main one.
             UiThreadUtil.runOnUiThread(() -> {
                 ArrayList<VoiceConnection> connections = new ArrayList<>(VoiceConnectionService.currentConnections.values());
@@ -867,6 +959,11 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
             Log.w(TAG, "[RNCallKeepModule] rejectCall ignored due to no ConnectionService or no phone account");
             return;
         }
+        if (coreTelecom() != null) {
+            this.stopListenToNativeCallsState();
+            coreTelecom().rejectCall(uuid);
+            return;
+        }
 
         Connection conn = VoiceConnectionService.getConnection(uuid);
         if (conn == null) {
@@ -885,12 +982,28 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
             return;
         }
 
+        if (coreTelecom() != null) {
+            // Core-Telecom has no ringing, dialing or initializing state to set.
+            if (state == Connection.STATE_ACTIVE) {
+                coreTelecom().setActive(uuid);
+            } else if (state == Connection.STATE_HOLDING) {
+                coreTelecom().setOnHold(uuid, true);
+            } else {
+                Log.w(TAG, "[RNCallKeepModule] setConnectionState(" + state + ") isn't supported with Core-Telecom");
+            }
+            return;
+        }
+
         VoiceConnectionService.setState(uuid, state);
     }
 
     @ReactMethod
     public void setMutedCall(String uuid, boolean shouldMute) {
         Log.d(TAG, "[RNCallKeepModule] setMutedCall, uuid: " + uuid + ", shouldMute: " + (shouldMute ? "true" : "false"));
+        if (coreTelecom() != null) {
+            coreTelecom().setMuted(uuid, shouldMute);
+            return;
+        }
         Connection conn = VoiceConnectionService.getConnection(uuid);
         if (conn == null) {
             Log.w(TAG, "[RNCallKeepModule] setMutedCall ignored because no connection found, uuid: " + uuid);
@@ -916,6 +1029,10 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
     @ReactMethod
     public void toggleAudioRouteSpeaker(String uuid, boolean routeSpeaker) {
         Log.d(TAG, "[RNCallKeepModule] toggleAudioRouteSpeaker, uuid: " + uuid + ", routeSpeaker: " + (routeSpeaker ? "true" : "false"));
+        if (coreTelecom() != null) {
+            coreTelecom().setAudioRoute(uuid, routeSpeaker ? "Speaker" : "Phone", null);
+            return;
+        }
         VoiceConnection conn = (VoiceConnection) VoiceConnectionService.getConnection(uuid);
         if (conn == null) {
             Log.w(TAG, "[RNCallKeepModule] toggleAudioRouteSpeaker ignored because no connection found, uuid: " + uuid);
@@ -934,6 +1051,10 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
 
     @ReactMethod
     public void setAudioRoute(String uuid, String audioRoute, Promise promise){
+        if (coreTelecom() != null) {
+            coreTelecom().setAudioRoute(uuid, audioRoute, promise);
+            return;
+        }
         try {
             VoiceConnection conn = (VoiceConnection) VoiceConnectionService.getConnection(uuid);
             if (conn == null) {
@@ -972,6 +1093,11 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
 
     @ReactMethod
     public void getAudioRoutes(Promise promise){
+        WritableArray callRoutes = coreTelecom() != null ? coreTelecom().getAudioRoutes() : null;
+        if (callRoutes != null) {
+            promise.resolve(callRoutes);
+            return;
+        }
         try {
             Context context = this.getAppContext();
             if (context == null) {
@@ -1036,6 +1162,10 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
     @ReactMethod
     public void sendDTMF(String uuid, String key) {
         Log.d(TAG, "[RNCallKeepModule] sendDTMF, uuid: " + uuid + ", key: " + key);
+        if (coreTelecom() != null) {
+            Log.w(TAG, "[RNCallKeepModule] sendDTMF isn't supported with Core-Telecom");
+            return;
+        }
         Connection conn = VoiceConnectionService.getConnection(uuid);
         if (conn == null) {
             Log.w(TAG, "[RNCallKeepModule] sendDTMF ignored because no connection found, uuid: " + uuid);
@@ -1048,6 +1178,10 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
     @ReactMethod
     public void updateDisplay(String uuid, String displayName, String uri) {
         Log.d(TAG, "[RNCallKeepModule] updateDisplay, uuid: " + uuid + ", displayName: " + displayName+ ", uri: " + uri);
+        if (coreTelecom() != null) {
+            Log.w(TAG, "[RNCallKeepModule] updateDisplay isn't supported with Core-Telecom: a call keeps the name and number it was added with");
+            return;
+        }
         Connection conn = VoiceConnectionService.getConnection(uuid);
         if (conn == null) {
             Log.w(TAG, "[RNCallKeepModule] updateDisplay ignored because no connection found, uuid: " + uuid);
@@ -1110,6 +1244,10 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
     @ReactMethod
     public void setCurrentCallActive(String uuid) {
         Log.d(TAG, "[RNCallKeepModule] setCurrentCallActive, uuid: " + uuid);
+        if (coreTelecom() != null) {
+            coreTelecom().setActive(uuid);
+            return;
+        }
         Connection conn = VoiceConnectionService.getConnection(uuid);
         if (conn == null) {
             Log.w(TAG, "[RNCallKeepModule] setCurrentCallActive ignored because no connection found, uuid: " + uuid);
@@ -1259,6 +1397,17 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
         }
 
         initializeTelecomManager(context);
+        telephonyManager = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
+
+        if (usesCoreTelecom()) {
+            // Core-Telecom registers its own phone account, for its own ConnectionService on
+            // Android 13 and earlier, for the platform's call API (CallControl) on later versions.
+            int backwardsCompatSdkLevel = _settings.hasKey("coreTelecomBackwardsCompatSdkLevel")
+                ? (int) _settings.getDouble("coreTelecomBackwardsCompatSdkLevel") : 0;
+            loadCoreTelecom(context).register(backwardsCompatSdkLevel);
+            return;
+        }
+
         String appName = getApplicationName(context);
 
         PhoneAccount.Builder builder = new PhoneAccount.Builder(handle, appName);
@@ -1276,8 +1425,6 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
         }
 
         PhoneAccount account = builder.build();
-
-        telephonyManager = (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
 
         telecomManager.registerPhoneAccount(account);
     }
@@ -1360,6 +1507,9 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
 
 
                 VoiceConnectionService.startObserving();
+                if (coreTelecom() != null) {
+                    coreTelecom().flushPendingEvents();
+                }
             } else {
                 isReceiverRegistered = false;
             }

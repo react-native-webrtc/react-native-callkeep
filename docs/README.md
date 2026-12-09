@@ -7,6 +7,7 @@
 - Guides
   - [Incoming calls when the app isn't running](guides/background-calls.md): VoIP push on iOS, FCM on Android
   - [Android self-managed mode](guides/android-self-managed.md)
+  - [Android: Jetpack Core-Telecom](guides/android-core-telecom.md) (experimental)
   - [iOS 27: scene life cycle](guides/ios-scenes.md)
   - [Expo](guides/expo.md)
 - [Troubleshooting](troubleshooting.md)
