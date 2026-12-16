@@ -14,6 +14,7 @@ are not listed here.
 ### Added
 
 - **iOS:** Swift Package Manager support. An app that React Native 0.88 builds with SwiftPM instead of CocoaPods can now use CallKeep; `npx react-native spm add` stopped with `Package.swift is missing for library "react-native-callkeep"`. Swift code can still `import RNCallKeep`, and CocoaPods apps don't change. See [Swift Package Manager](docs/ios-installation.md#swift-package-manager). From [#919](https://github.com/react-native-webrtc/react-native-callkeep/pull/919) (@chrfalch).
+- **Android (experimental):** self-managed calls can go through Google's Jetpack [Core-Telecom](https://developer.android.com/develop/connectivity/telecom/voip-app/telecom) library instead of CallKeep's `ConnectionService`. It is an opt-in: set `callkeepCoreTelecom=true` in `android/gradle.properties`, then `coreTelecom: true` in the `android` options of `setup()`. JavaScript gets the same events. On Android 14 and later, Telecom accepts or refuses each change and Core-Telecom manages the audio routes. CallKeep's `ConnectionService` stays the default, and the only option for managed mode. See [Android: Jetpack Core-Telecom](docs/guides/android-core-telecom.md).
 
 ## [4.6.1] - 2026-10-18
 

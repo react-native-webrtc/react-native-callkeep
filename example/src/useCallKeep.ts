@@ -53,8 +53,15 @@ type Handlers = { [E in Events]?: (data: EventsPayload[E]) => void };
 // The calls and the log live outside the screen, as an app's call state should. On Android, calls
 // outlive the activity: a font size or language change, Back on Android 11 and earlier, or swiping
 // the app away from Recents destroy it while the call goes on, and a new screen reads the state again.
-type State = { ready: boolean; selfManaged: boolean; calls: Call[]; log: LogEntry[]; audioRoutes: AudioRoute[] };
-let state: State = { ready: false, selfManaged: true, calls: [], log: [], audioRoutes: [] };
+type State = {
+  ready: boolean;
+  selfManaged: boolean;
+  coreTelecom: boolean;
+  calls: Call[];
+  log: LogEntry[];
+  audioRoutes: AudioRoute[];
+};
+let state: State = { ready: false, selfManaged: true, coreTelecom: false, calls: [], log: [], audioRoutes: [] };
 const subscribers = new Set<() => void>();
 
 function setState(change: (current: State) => Partial<State>) {
@@ -91,7 +98,9 @@ function removeCall(uuid: string) {
 }
 
 // setup() runs from the screen, once per mode (see useCallKeep); events replayed from before it wait.
-let setUpFor: boolean | undefined;
+let setUpFor: string | undefined;
+const modeOf = (selfManaged: boolean, coreTelecom: boolean) =>
+  !selfManaged ? 'managed' : coreTelecom ? 'coreTelecom' : 'selfManaged';
 let markSetUp = () => {};
 const setUpOnce = new Promise<void>(resolve => {
   markSetUp = resolve;
@@ -191,14 +200,14 @@ export function startCallKeep() {
   }
 }
 
-async function setup(selfManaged: boolean) {
-  setUpFor = selfManaged;
+async function setup(selfManaged: boolean, coreTelecom: boolean) {
+  setUpFor = modeOf(selfManaged, coreTelecom);
   await requestAndroidPermissions();
   try {
-    await RNCallKeep.setup(setupOptions(selfManaged));
+    await RNCallKeep.setup(setupOptions(selfManaged, coreTelecom));
     RNCallKeep.setAvailable(true); // Android: the app can take calls
     setState(() => ({ ready: true }));
-    addLog('setup done', Platform.OS === 'android' ? { selfManaged } : undefined);
+    addLog('setup done', Platform.OS === 'android' ? { mode: setUpFor } : undefined);
     markSetUp();
   } catch (error) {
     addLog('setup failed', String(error));
@@ -224,21 +233,23 @@ async function loadAudioRoutes() {
 }
 
 export function useCallKeep() {
-  const { ready, selfManaged, calls, log, audioRoutes } = useSyncExternalStore(subscribe, () => state);
+  const { ready, selfManaged, coreTelecom, calls, log, audioRoutes } = useSyncExternalStore(subscribe, () => state);
 
   // setup() needs the activity on Android, where it may ask for permissions: the screen runs it, once
   // per mode, and not again when a new screen replaces it.
   useEffect(() => {
-    if (setUpFor !== selfManaged) {
-      setup(selfManaged);
+    if (setUpFor !== modeOf(selfManaged, coreTelecom)) {
+      setup(selfManaged, coreTelecom);
     }
-  }, [selfManaged]);
+  }, [selfManaged, coreTelecom]);
 
   return {
     ready,
     selfManaged,
     // Android: setup() runs again in the other mode.
     setSelfManaged: (value: boolean) => setState(() => ({ selfManaged: value, ready: false })),
+    coreTelecom,
+    setCoreTelecom: (value: boolean) => setState(() => ({ coreTelecom: value, ready: false })),
     calls,
     log,
     audioRoutes,
