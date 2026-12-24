@@ -2,7 +2,7 @@ import { PermissionsAndroid, Platform } from 'react-native';
 import type { Permission } from 'react-native';
 
 // The options passed to RNCallKeep.setup(). docs/setup.md describes every key.
-export function setupOptions(selfManaged: boolean) {
+export function setupOptions(selfManaged: boolean, coreTelecom: boolean) {
   return {
     ios: {
       appName: 'CallKeep Example',
@@ -21,6 +21,9 @@ export function setupOptions(selfManaged: boolean) {
       // Self-managed: the app shows its own incoming-call screen (the showIncomingCallUi event).
       // Managed: Android shows its call screen, once the user enables the app's phone account.
       selfManaged,
+      // Self-managed calls through Jetpack Core-Telecom instead of CallKeep's ConnectionService. The
+      // example builds with it (callkeepCoreTelecom=true in android/gradle.properties).
+      coreTelecom: selfManaged && coreTelecom,
       // Keeps the app and its microphone running while a call is in progress.
       foregroundService: {
         channelId: 'io.wazo.callkeep.example.calls',

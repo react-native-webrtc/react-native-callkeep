@@ -4,6 +4,22 @@ def safeExtGet(prop, fallback) {
     rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
 }
 
+// Self-managed calls through Jetpack Core-Telecom instead of CallKeep's ConnectionService, an
+// opt-in: set callkeepCoreTelecom=true in the app's android/gradle.properties, then
+// `coreTelecom: true` in the android options of setup(). Without it, the library and what its
+// manifest adds (a ConnectionService, a receiver, Bluetooth and audio permissions) stay out of the
+// app.
+def coreTelecomEnabled = (rootProject.findProperty('callkeepCoreTelecom') ?: safeExtGet('callkeepCoreTelecom', false)).toString().toBoolean()
+
+if (coreTelecomEnabled) {
+    // Since AGP 9, AGP compiles Kotlin itself unless the app sets android.builtInKotlin=false.
+    def agpMajor = com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.tokenize('.')[0].toInteger()
+    def builtInKotlin = agpMajor >= 9 && rootProject.findProperty('android.builtInKotlin')?.toString() != 'false'
+    if (!builtInKotlin) {
+        apply plugin: 'org.jetbrains.kotlin.android'
+    }
+}
+
 android {
     compileSdkVersion safeExtGet('compileSdkVersion', 28)
 
@@ -12,19 +28,30 @@ android {
         targetSdkVersion safeExtGet('targetSdkVersion', 28)
         versionCode 1
         versionName "1.0"
+        consumerProguardFiles 'proguard-rules.pro'
     }
 
     // Conditional for compatibility with AGP <4.2.
     if (project.android.hasProperty("namespace")) {
         namespace = "io.wazo.callkeep"
     }
+
+    if (coreTelecomEnabled) {
+        sourceSets {
+            main.java.srcDirs += 'src/coretelecom/java'
+        }
+    }
 }
 
 repositories {
+    google()
     mavenCentral()
 }
 
 dependencies {
     implementation 'com.facebook.react:react-native:+'
     implementation "androidx.localbroadcastmanager:localbroadcastmanager:1.1.0"
+    if (coreTelecomEnabled) {
+        implementation "androidx.core:core-telecom:${safeExtGet('callkeepCoreTelecomVersion', '1.1.0')}"
+    }
 }

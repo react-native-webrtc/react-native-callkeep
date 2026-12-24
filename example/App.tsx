@@ -69,6 +69,16 @@ export default function App() {
                   onValueChange={callkeep.setSelfManaged}
                 />
               </View>
+              {callkeep.selfManaged ? (
+                <View style={styles.row}>
+                  <Text style={styles.label}>Jetpack Core-Telecom</Text>
+                  <Switch
+                    accessibilityLabel="Jetpack Core-Telecom"
+                    value={callkeep.coreTelecom}
+                    onValueChange={callkeep.setCoreTelecom}
+                  />
+                </View>
+              ) : null}
             </Section>
           ) : null}
 
